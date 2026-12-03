@@ -1,0 +1,70 @@
+name: Build Loomora APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Unzip source
+        run: |
+          test -f Loomora-source.zip || { echo "Loomora-source.zip repo-র root এ নেই"; exit 1; }
+          mkdir -p app
+          unzip -q -o Loomora-source.zip -d app
+          ls app
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install packages
+        working-directory: app
+        run: npm install --no-audit --no-fund
+
+      - name: Add Android platform
+        working-directory: app
+        run: npx cap add android
+
+      - name: Patch (icon, permission, fixed signing key, versionCode)
+        working-directory: app
+        env:
+          LOOMORA_VC: ${{ github.run_number }}
+        run: python3 scripts/patch_android.py
+
+      - name: Sync
+        working-directory: app
+        run: npx cap sync android
+
+      - name: Build APK
+        working-directory: app/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Prepare APK
+        run: |
+          APK=$(find app/android/app/build/outputs/apk -name "*.apk" | head -1)
+          cp "$APK" Loomora-v${{ github.run_number }}.apk
+          ls -la Loomora-v${{ github.run_number }}.apk
+
+      - name: Publish to Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "v${{ github.run_number }}" "Loomora-v${{ github.run_number }}.apk" \
+            --title "Loomora v${{ github.run_number }}" \
+            --notes "Loomora APK build ${{ github.run_number }}"
